@@ -4,16 +4,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-StringDeobfuscator is a .NET 9.0 WPF tool that removes string obfuscation from .NET assemblies. It uses **dnlib** (v4.5.0) for IL inspection/manipulation and **System.Reflection** to invoke the obfuscator's own decryption at runtime. The obfuscator generates a random prefix per compilation, so detection is purely structural (not name-based).
+StringDeobfuscator is a .NET 10 WPF tool that removes string obfuscation from .NET assemblies. It uses **dnlib** (v4.5.0) for IL inspection/manipulation and **System.Reflection** to invoke the obfuscator's own decryption at runtime. The obfuscator generates a random prefix per DLL per compilation (`fex#`, `prs#`, `us#`, …), so detection is purely structural (not name-based).
 
 ## Build & Run
 
 ```bash
 dotnet build
-dotnet run -- <path-to-dll> [output-file]
+dotnet run                                                    # GUI
+dotnet run -- <dll-or-dir> [<dll-or-dir> ...] [--out <dir>]   # headless CLI
 ```
 
-Output defaults to `bin/Debug/net9.0/deobfuscated/<dll-name>`.
+Headless mode lives in `App.xaml.cs` (`OnStartup`): with no arguments it shows the GUI; with arguments it deobfuscates each file/directory and exits (exit code 0 ok, 1 any file failed, 2 path not found). Output defaults to `<app-dir>/deobfuscated/`.
 
 ## Architecture
 
@@ -32,4 +33,5 @@ Key helper: `GetLdcI4Value` extracts the integer operand from all `ldc.i4` varia
 
 - The tool uses **two separate dnlib module loads**: one read-only scan pass to identify the accessor, then a second mutable pass for patching. This avoids state issues.
 - Obfuscator types are intentionally **not removed** from the output assembly — only the encrypted resource is stripped. Removing types requires full reference analysis and is error-prone.
-- String resolution uses **runtime reflection** (loading the target DLL into the tool's process), which means the target DLL's dependencies must be resolvable at runtime.
+- String resolution uses **runtime reflection** (loading the target DLL into the tool's process). The tool must target a .NET version **≥ the target's** (Service Studio 11.55.94+ assemblies are .NET 10) and probes the target's own folder for dependencies via a temporary `AssemblyResolve` handler.
+- The accessor is resolved by **method name + signature across all loaded types**, not by declaring-type name: obfuscated type names can contain characters that don't round-trip between dnlib and reflection.

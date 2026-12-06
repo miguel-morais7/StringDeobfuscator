@@ -101,9 +101,27 @@ public static class Deobfuscator
             }
         }
 
-        // Step 3: Resolve strings via reflection
+        // Step 3: Resolve strings via reflection.
+        // The target's dependencies (e.g. OutSystems.RuntimeCommon) live next to it
+        // in the Service Studio folder, so probe that folder when .NET can't resolve them.
+        var strings = new Dictionary<int, string>();
+        ResolveEventHandler? resolver = null;
+        if (Path.GetDirectoryName(dllPath) is { } dllDir)
+        {
+            resolver = (_, e) =>
+            {
+                var simpleName = new AssemblyName(e.Name).Name + ".dll";
+                var candidate = Path.Combine(dllDir, simpleName);
+                return File.Exists(candidate) ? Assembly.LoadFrom(candidate) : null;
+            };
+            AppDomain.CurrentDomain.AssemblyResolve += resolver;
+        }
+        try
+        {
+
         var asm = Assembly.LoadFrom(dllPath);
         Type[] loadedTypes;
+        string[]? loadErrors = null;
         try
         {
             loadedTypes = asm.GetTypes();
@@ -111,16 +129,24 @@ public static class Deobfuscator
         catch (ReflectionTypeLoadException ex)
         {
             loadedTypes = ex.Types.Where(t => t != null).ToArray()!;
+            loadErrors = ex.LoaderExceptions.Take(3).Select(e => e?.Message ?? "?").ToArray();
         }
 
-        var runtimeAccessorType = loadedTypes.FirstOrDefault(t => t?.Name == accessorTypeName)
-            ?? throw new InvalidOperationException($"Type '{accessorTypeName}' not found among loaded types.");
+        // Obfuscated type/method names can contain non-ASCII characters that don't
+        // round-trip between dnlib's UTF-8 strings and reflection type names, so
+        // resolve the accessor by method name + signature across all loaded types
+        // instead of looking the declaring type up by name.
+        const BindingFlags flags = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+        var runtimeAccessorMethod = loadedTypes
+            .Select(t => t.GetMethod(accessorMethodName, flags))
+            .FirstOrDefault(m => m != null)
+            ?? loadedTypes.SelectMany(t => t.GetMethods(flags))
+                .FirstOrDefault(m => m.ReturnType == typeof(string) &&
+                    m.GetParameters() is { Length: 1 } ps && ps[0].ParameterType == typeof(int))
+            ?? throw new InvalidOperationException(
+                $"Accessor method '{accessorMethodName}' not found among {loadedTypes.Length} loaded types." +
+                (loadErrors != null ? " Load errors: " + string.Join(" | ", loadErrors) : ""));
 
-        var runtimeAccessorMethod = runtimeAccessorType.GetMethod(accessorMethodName,
-            BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-            ?? throw new InvalidOperationException($"Method '{accessorMethodName}' not found on type '{accessorTypeName}'.");
-
-        var strings = new Dictionary<int, string>();
         foreach (int offset in allOffsets.OrderBy(o => o))
         {
             try
@@ -133,6 +159,13 @@ public static class Deobfuscator
             {
                 // Skip unresolvable offsets
             }
+        }
+
+        }
+        finally
+        {
+            if (resolver != null)
+                AppDomain.CurrentDomain.AssemblyResolve -= resolver;
         }
 
         // Step 4: Patch IL

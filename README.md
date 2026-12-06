@@ -12,7 +12,7 @@ A WPF desktop tool that removes `fex#`-style string obfuscation from .NET assemb
 
 ## Requirements
 
-- .NET 9.0 SDK (Windows)
+- .NET 10 SDK (Windows) — Service Studio 11.55.94+ ships .NET 10 assemblies, so the tool must target .NET 10 to load them for reflection
 
 ## Build & Run
 
@@ -20,6 +20,16 @@ A WPF desktop tool that removes `fex#`-style string obfuscation from .NET assemb
 dotnet build
 dotnet run
 ```
+
+### Command line
+
+Run without arguments for the GUI, or headless with DLL files or directories:
+
+```bash
+dotnet run -- <dll-or-dir> [<dll-or-dir> ...] [--out <output-dir>]
+```
+
+Each argument is a DLL file or a directory (all `*.dll` in it are processed). Output defaults to `<app-dir>/deobfuscated/`. Exit code 0 on success, 1 if any file failed, 2 for a path not found.
 
 ## How It Works
 
